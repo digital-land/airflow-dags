@@ -44,7 +44,6 @@ Raw collected files (resources, logs, transformed data) are kept, so the dataset
 
 **Before running**
 1. End-date the dataset's sources and endpoints in config. Do not delete the rows.
-2. Change the dataset's `environment` value in the specification so it no longer includes this environment, or remove the dataset from the specification entirely.
 
 **Parameters**
 - `dataset`: the dataset to retire, as named in the specification.
