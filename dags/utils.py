@@ -50,7 +50,6 @@ def load_config_dataset_environments(bucket_name):
     }
 
 
-# TBD no idea why this isn't in the config rather than directly loading stuff from the spec
 def load_specification_datasets(bucket_name=None):
     """
     Read the specification's dataset.csv from the collection dataset bucket, keyed by dataset.
