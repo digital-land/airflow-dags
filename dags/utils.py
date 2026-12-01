@@ -16,6 +16,13 @@ PYSPARK_PYTHON_CONF = (
     "--conf spark.executorEnv.PYSPARK_PYTHON=/usr/bin/python3.11"
 )
 
+CONFIG_DATASET_KEY = "config/pipeline/dataset.csv"
+
+SPECIFICATION_DATASET_KEY = "specification/dataset.csv"
+SPECIFICATION_DATASET_PUBLIC_URL = (
+    "https://files.planning.data.gov.uk/specification/dataset.csv"
+)
+
 # Some useful default args for all DAGs
 dag_default_args = {
     "owner": "airflow",
@@ -34,10 +41,13 @@ def get_config(path=None):
     return config
 
 
-SPECIFICATION_DATASET_KEY = "specification/dataset.csv"
-SPECIFICATION_DATASET_PUBLIC_URL = (
-    "https://files.planning.data.gov.uk/specification/dataset.csv"
-)
+def load_config_dataset_environments(bucket_name):
+    s3 = boto3.client("s3")
+    response = s3.get_object(Bucket=bucket_name, Key=CONFIG_DATASET_KEY)
+    content = response["Body"].read().decode("utf-8")
+    return {
+        r["dataset"]: r["environment"] for r in csv.DictReader(content.splitlines())
+    }
 
 
 def load_specification_datasets(bucket_name=None):
@@ -62,7 +72,14 @@ def load_specification_datasets(bucket_name=None):
         with urllib.request.urlopen(SPECIFICATION_DATASET_PUBLIC_URL) as response:
             content = response.read().decode("utf-8")
 
-    return {row["dataset"]: row for row in csv.DictReader(content.splitlines())}
+    datasets = {row["dataset"]: row for row in csv.DictReader(content.splitlines())}
+
+    if bucket_name:
+        environments = load_config_dataset_environments(bucket_name)
+        for name, row in datasets.items():
+            row["environment"] = environments.get(name, "")
+
+    return datasets
 
 
 def get_collections_dict(datasets):
