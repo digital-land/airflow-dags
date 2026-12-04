@@ -16,7 +16,7 @@ PYSPARK_PYTHON_CONF = (
     "--conf spark.executorEnv.PYSPARK_PYTHON=/usr/bin/python3.11"
 )
 
-CONFIG_DATASET_KEY = "config/pipeline/dataset.csv"
+CONFIG_DATASET_KEY = "config/pipeline/dataset-config.csv"
 
 SPECIFICATION_DATASET_KEY = "specification/dataset.csv"
 SPECIFICATION_DATASET_PUBLIC_URL = (
