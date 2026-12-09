@@ -68,6 +68,20 @@ ENV = config["env"]
 EXECUTION_ROLE_ARN = get_secrets("emr_execution_role", ENV)
 
 
+def get_emr_application_id(**context):
+    """Get EMR application ID and push to XCom."""
+    env = context["ti"].xcom_pull(task_ids="configure-dag", key="env")
+    app_name = f"{env}-pd-batch-emrsl-application"
+    client = boto3.client("emr-serverless", region_name="eu-west-2")
+    response = client.list_applications(maxResults=50)
+    for app in response.get("applications", []):
+        if app["name"] == app_name:
+            app_id = app["id"]
+            context["ti"].xcom_push(key="application_id", value=app_id)
+            return app_id
+    raise ValueError(f"EMR application '{app_name}' not found")
+
+
 COLLECTION_DAG_DOC = """
 Collects, processes and publishes every dataset in the `{collection}` collection.
 
@@ -321,6 +335,52 @@ for collection, collection_datasets in filtered_collections.items():
 
         configure_dag_task >> collect_ecs_task
 
+        # Write this collection's source, endpoint, log, resource and old_resource
+        # partitions to Delta once collect has saved the CSVs. Nothing waits on it.
+        # collection_tables_get_app_id = PythonOperator(
+        #    task_id="collection-tables-get-emr-app-id",
+        #    python_callable=get_emr_application_id,
+        #    execution_timeout=timedelta(minutes=2),
+        # )
+
+        # collection_tables_task = EmrServerlessStartJobWithLogsOperator(
+        #    task_id="collection-tables-emr-job",
+        #    application_id='{{ task_instance.xcom_pull(task_ids="collection-tables-get-emr-app-id", key="application_id") }}',
+        #    execution_role_arn=EXECUTION_ROLE_ARN,
+        #    job_driver={
+        #        "sparkSubmit": {
+        #            "entryPoint": f"s3://{ENV}-pd-batch-jobs-codepackage-bucket/pkg/entry_script/run_collection_tables.py",
+        #            "entryPointArguments": [
+        #                "--collection",
+        #                collection,
+        #                "--env",
+        #                ENV,
+        #                "--collection-data-path",
+        #                f"s3://{ENV}-collection-data/",
+        #                "--parquet-datasets-path",
+        #                f"s3://{ENV}-parquet-datasets",
+        #            ],
+        #            "sparkSubmitParameters": (
+        #                f"--py-files s3://{ENV}-pd-batch-jobs-codepackage-bucket/pkg/whl_pkg/pyspark_jobs-0.1.0-py3-none-any.whl "
+        #                f"{PYSPARK_PYTHON_CONF} "
+        #                "--conf spark.executor.memory=4g "
+        #                "--conf spark.dynamicAllocation.maxExecutors=4"
+        #            ),
+        #        }
+        #    },
+        #    configuration_overrides=emr_monitoring_configuration(
+        #        f"s3://{ENV}-pd-batch-jobs-logs-bucket/", emr_log_group(ENV)
+        #    ),
+        #    name=f"{collection}-collection-tables-job",
+        #    wait_for_completion=True,
+        #    aws_conn_id="aws_default",
+        #    waiter_max_attempts=assemble_waiter_max_attempts(timedelta(minutes=30)),
+        #    waiter_delay=ASSEMBLE_WAITER_DELAY_SECONDS,
+        #    execution_timeout=timedelta(minutes=30),
+        # )
+
+        # collect_ecs_task >> collection_tables_get_app_id >> collection_tables_task
+
         # now collection has been completed we run to dataset partitioned pipelines
         for dataset in collection_datasets:
 
@@ -360,19 +420,6 @@ for collection, collection_datasets in filtered_collections.items():
             with TaskGroup(
                 group_id=f"{dataset}-assemble-load-bake"
             ) as assemble_task_group:
-
-                def get_emr_application_id(**context):
-                    """Get EMR application ID and push to XCom."""
-                    env = context["ti"].xcom_pull(task_ids="configure-dag", key="env")
-                    app_name = f"{env}-pd-batch-emrsl-application"
-                    client = boto3.client("emr-serverless", region_name="eu-west-2")
-                    response = client.list_applications(maxResults=50)
-                    for app in response.get("applications", []):
-                        if app["name"] == app_name:
-                            app_id = app["id"]
-                            context["ti"].xcom_push(key="application_id", value=app_id)
-                            return app_id
-                    raise ValueError(f"EMR application '{app_name}' not found")
 
                 get_app_id = PythonOperator(
                     task_id="get-emr-app-id",

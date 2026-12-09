@@ -152,6 +152,15 @@ with DAG(
     for task in collection_tasks:
         task >> dlb_dag
 
+    # collection_tables_dag = TriggerDagRunOperator(
+    #    task_id="trigger-collection-tables-backfill-dag",
+    #    trigger_dag_id="collection-tables-backfill",
+    #    wait_for_completion=True,
+    #    trigger_rule=TriggerRule.ALL_DONE,
+    # )
+    # for task in collection_tasks:
+    #    task >> collection_tables_dag
+
 with DAG(
     dag_id="trigger-collection-dags-manual",
     description="A master DAG which runs all collection DAGs on a manual basis",
