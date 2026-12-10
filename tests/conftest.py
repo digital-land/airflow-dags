@@ -17,6 +17,7 @@ TEST_CONFIG = {
     "max_active_tasks": 50,
     "collection_selection": "explicit",
     "collections": ["ancient-woodland", "organisation"],
+    "www_cloudfront_distribution_id": "E3D9OKA5K89734",
 }
 
 # Several DAG modules call get_secrets("emr_execution_role", env) at import time, which hits real
