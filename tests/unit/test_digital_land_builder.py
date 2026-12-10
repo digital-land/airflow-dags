@@ -165,6 +165,77 @@ def test_caches_are_cleared_after_datasette_has_had_time_to_reload():
         }
 
 
+def test_task_cache_is_cleared_only_after_assemble_tasks_succeeds():
+    invalidate_task_cache_task = dag.get_task("invalidate-task-cache")
+
+    assert invalidate_task_cache_task.upstream_task_ids == {"assemble-tasks"}
+    assert invalidate_task_cache_task.trigger_rule == "all_success"
+
+
+def test_invalidate_task_cache_clears_task_json_on_www_distribution(monkeypatch):
+    cloudfront_client, waiter = make_cloudfront_client()
+    boto3_client = Mock(return_value=cloudfront_client)
+    monkeypatch.setattr("dags.digital_land_builder.boto3.client", boto3_client)
+    conf = make_conf(" EWWW12345 ")
+
+    invalidate_task_cache = get_task_callable("invalidate-task-cache")
+    invalidate_task_cache(dag_run=SimpleNamespace(run_id="test-run"), conf=conf)
+
+    conf.get.assert_called_once_with(
+        section="custom", key="www_cloudfront_distribution_id", fallback=""
+    )
+    boto3_client.assert_called_once_with("cloudfront")
+    create_invalidation = cloudfront_client.create_invalidation
+    create_invalidation.assert_called_once()
+    assert create_invalidation.call_args.kwargs["DistributionId"] == "EWWW12345"
+    assert create_invalidation.call_args.kwargs["InvalidationBatch"]["Paths"] == {
+        "Quantity": 1,
+        "Items": ["/task.json*"],
+    }
+    cloudfront_client.get_waiter.assert_called_once_with("invalidation_completed")
+    waiter.wait.assert_called_once_with(DistributionId="EWWW12345", Id="I1")
+
+
+def test_invalidate_task_cache_skips_when_no_www_distribution_id_configured(
+    monkeypatch,
+):
+    boto3_client = Mock()
+    monkeypatch.setattr("dags.digital_land_builder.boto3.client", boto3_client)
+
+    invalidate_task_cache = get_task_callable("invalidate-task-cache")
+    with pytest.raises(AirflowSkipException):
+        invalidate_task_cache(
+            dag_run=SimpleNamespace(run_id="test-run"), conf=make_conf("")
+        )
+
+    boto3_client.assert_not_called()
+
+
+def test_invalidate_task_cache_does_not_raise_when_cloudfront_rejects_invalidation(
+    monkeypatch,
+):
+    create_invalidation = Mock(
+        side_effect=ClientError(
+            error_response={
+                "Error": {"Code": "AccessDenied", "Message": "Access denied"}
+            },
+            operation_name="CreateInvalidation",
+        )
+    )
+    cloudfront_client = Mock(create_invalidation=create_invalidation)
+    monkeypatch.setattr(
+        "dags.digital_land_builder.boto3.client", Mock(return_value=cloudfront_client)
+    )
+
+    invalidate_task_cache = get_task_callable("invalidate-task-cache")
+    invalidate_task_cache(
+        dag_run=SimpleNamespace(run_id="test-run"), conf=make_conf("EWWW12345")
+    )
+
+    create_invalidation.assert_called_once()
+    cloudfront_client.get_waiter.assert_not_called()
+
+
 def test_batch_assign_is_started_once_caches_are_cleared():
     if config["env"] == "production":
         assert dag.get_task("trigger-batch-assign").upstream_task_ids == {

@@ -60,6 +60,9 @@ answers until Datasette's own cache is clear; the second pass removes anything c
 Production then runs the reporting task and, on weekdays, starts config's `batch-assign.yml` workflow,
 which reads the issue data this job has just rebuilt. Airflow only starts that workflow; the workflow
 raises its own Slack alert if it fails.
+
+When assemble-tasks succeeds, `invalidate-task-cache` clears `/task.json*` on the www CloudFront
+distribution (`custom.www_cloudfront_distribution_id`), so LPA task lists show the new tasks straight away.
 """
 
 
@@ -157,6 +160,60 @@ with DAG(
             paths,
         )
         invalidate_all()
+
+    def invalidate_task_cache(**kwargs):
+        """
+        Clear /task.json on the www CloudFront distribution once assemble-tasks has written the
+        new task table, then wait for the invalidation to complete. Only /task.json* is cleared
+        (every query-string version of it), not the whole site.
+        """
+        distribution_id = (
+            kwargs["conf"]
+            .get(
+                section="custom",
+                key="www_cloudfront_distribution_id",
+                fallback="",
+            )
+            .strip()
+        )
+
+        if not distribution_id:
+            logger.info(
+                "No www CloudFront distribution ID found for environment %s. Skipping task cache invalidation.",
+                config["env"],
+            )
+            raise AirflowSkipException("No www_cloudfront_distribution_id configured")
+
+        paths = ["/task.json*"]
+        cloudfront = boto3.client("cloudfront")
+
+        logger.info(
+            "Invalidating CloudFront cache for distribution %s with paths %s",
+            distribution_id,
+            paths,
+        )
+        try:
+            invalidation = cloudfront.create_invalidation(
+                DistributionId=distribution_id,
+                InvalidationBatch={
+                    "Paths": {"Quantity": len(paths), "Items": paths},
+                    "CallerReference": f"{kwargs['dag_run'].run_id}-{distribution_id}-{uuid.uuid4()}",
+                },
+            )
+            invalidation_id = invalidation["Invalidation"]["Id"]
+            cloudfront.get_waiter("invalidation_completed").wait(
+                DistributionId=distribution_id, Id=invalidation_id
+            )
+            logger.info(
+                "CloudFront invalidation %s on distribution %s completed",
+                invalidation_id,
+                distribution_id,
+            )
+        except (BotoCoreError, ClientError):
+            logger.exception(
+                "CloudFront task cache invalidation failed for distribution %s",
+                distribution_id,
+            )
 
     def trigger_batch_assign(**kwargs):
         """
@@ -502,12 +559,20 @@ with DAG(
         execution_timeout=timedelta(hours=3),
     )
 
+    invalidate_task_cache_task = PythonOperator(
+        task_id="invalidate-task-cache",
+        python_callable=invalidate_task_cache,
+        execution_timeout=timedelta(minutes=30),
+        dag=dag,
+    )
+
     (
         configure_dag_task
         >> get_emr_app_id
         >> assemble_tasks_emr_task
         >> assemble_provision_quality_emr_task
     )
+    assemble_tasks_emr_task >> invalidate_task_cache_task
 
     if config["env"] == "production":
         (assemble_provision_quality_emr_task >> run_reporting_task)
