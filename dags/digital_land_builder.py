@@ -62,7 +62,7 @@ which reads the issue data this job has just rebuilt. Airflow only starts that w
 raises its own Slack alert if it fails.
 
 When assemble-tasks succeeds, `invalidate-task-cache` clears `/task.json*` on the www CloudFront
-distribution (`custom.www_cloudfront_distribution_id`), so LPA task lists show the new tasks straight away.
+distribution (`www_cloudfront_distribution_id` in config.json), so LPA task lists show the new tasks straight away.
 """
 
 
@@ -167,22 +167,16 @@ with DAG(
         new task table, then wait for the invalidation to complete. Only /task.json* is cleared
         (every query-string version of it), not the whole site.
         """
-        distribution_id = (
-            kwargs["conf"]
-            .get(
-                section="custom",
-                key="www_cloudfront_distribution_id",
-                fallback="",
-            )
-            .strip()
-        )
+        distribution_id = (config.get("www_cloudfront_distribution_id") or "").strip()
 
         if not distribution_id:
             logger.info(
                 "No www CloudFront distribution ID found for environment %s. Skipping task cache invalidation.",
                 config["env"],
             )
-            raise AirflowSkipException("No www_cloudfront_distribution_id configured")
+            raise AirflowSkipException(
+                "No www_cloudfront_distribution_id in config.json"
+            )
 
         paths = ["/task.json*"]
         cloudfront = boto3.client("cloudfront")

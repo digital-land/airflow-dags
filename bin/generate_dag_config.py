@@ -33,6 +33,14 @@ scheduled_collection_config = Environments(
     ),
 )
 
+# CloudFront distribution in front of www.<env>.planning.data.gov.uk, cleared of /task.json*
+# by build-digital-land-builder's invalidate-task-cache task after assemble-tasks.
+www_cloudfront_distribution_ids = {
+    "development": "E3D9OKA5K89734",
+    "staging": "E2N2ABWO64W1J7",
+    "production": "E3LYG3HVE9CU4I",
+}
+
 
 @click.command()
 @click.option(
@@ -66,6 +74,10 @@ def make_dag_config(output_path: Path, env: str):
 
     config_dict["collection_selection"] = env_collection_config.selection
     config_dict["collections"] = env_collection_config.collections
+
+    www_cloudfront_distribution_id = www_cloudfront_distribution_ids.get(env)
+    if www_cloudfront_distribution_id:
+        config_dict["www_cloudfront_distribution_id"] = www_cloudfront_distribution_id
 
     # with tempfile.TemporaryDirectory() as tmpdir:
     #     dataset_spec_url = 'https://raw.githubusercontent.com/digital-land/specification/main/specification/dataset.csv'
