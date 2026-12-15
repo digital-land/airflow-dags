@@ -301,6 +301,19 @@ with DAG(
             key="provision-quality-entry-point-args", value=provision_quality_args
         )
 
+        # build entry point arguments for collection-tables EMR job
+        collection_tables_args = [
+            "--env",
+            config["env"],
+            "--collection-data-path",
+            S3_DATA_PATH,
+            "--parquet-datasets-path",
+            f"s3://{config['env']}-parquet-datasets",
+        ]
+        ti.xcom_push(
+            key="collection-tables-entry-point-args", value=collection_tables_args
+        )
+
         # push collection-task log variables
         push_log_variables(
             ti,
@@ -486,6 +499,9 @@ with DAG(
     S3_WHEEL_FILE = f"s3://{S3_BUCKET}/pkg/whl_pkg/pyspark_jobs-0.1.0-py3-none-any.whl"
     S3_LOG_URI = f"s3://{S3_LOG_BUCKET}/"
     S3_DATA_PATH = f"s3://{ENV}-collection-data/"
+    S3_COLLECTION_TABLES_ENTRY_POINT = (
+        f"s3://{S3_BUCKET}/pkg/entry_script/run_collection_tables.py"
+    )
 
     def get_emr_application_id(**context):
         env = context["ti"].xcom_pull(task_ids="configure-dag", key="env")
@@ -504,6 +520,28 @@ with DAG(
         python_callable=get_emr_application_id,
         execution_timeout=timedelta(minutes=2),
         dag=dag,
+    )
+
+    collection_tables_emr_task = EmrServerlessStartJobWithLogsOperator(
+        task_id="build-collection-delta-tables",
+        application_id='{{ task_instance.xcom_pull(task_ids="get-emr-app-id", key="application_id") }}',
+        execution_role_arn=EXECUTION_ROLE_ARN,
+        job_driver={
+            "sparkSubmit": {
+                "entryPoint": S3_COLLECTION_TABLES_ENTRY_POINT,
+                "entryPointArguments": '{{ task_instance.xcom_pull(task_ids="configure-dag", key="collection-tables-entry-point-args") }}',
+                "sparkSubmitParameters": f"--py-files {S3_WHEEL_FILE} {PYSPARK_PYTHON_CONF}",
+            }
+        },
+        configuration_overrides=emr_monitoring_configuration(
+            S3_LOG_URI, emr_log_group(ENV)
+        ),
+        name="build-collection-delta-tables-job",
+        wait_for_completion=True,
+        aws_conn_id="aws_default",
+        waiter_max_attempts=180,
+        waiter_delay=60,
+        execution_timeout=timedelta(hours=3),
     )
 
     assemble_tasks_emr_task = EmrServerlessStartJobWithLogsOperator(
@@ -563,6 +601,7 @@ with DAG(
     (
         configure_dag_task
         >> get_emr_app_id
+        >> collection_tables_emr_task
         >> assemble_tasks_emr_task
         >> assemble_provision_quality_emr_task
     )
