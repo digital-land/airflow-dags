@@ -609,3 +609,4 @@ with DAG(
 
     if config["env"] == "production":
         (assemble_provision_quality_emr_task >> run_reporting_task)
+
