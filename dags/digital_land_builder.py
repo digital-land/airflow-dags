@@ -8,6 +8,7 @@ from airflow import DAG
 from airflow.exceptions import AirflowSkipException
 from airflow.models.param import Param
 from airflow.operators.python import PythonOperator
+from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.providers.amazon.aws.operators.ecs import EcsRunTaskOperator
 from airflow.providers.slack.notifications.slack import send_slack_notification
 from botocore.exceptions import BotoCoreError, ClientError
@@ -377,6 +378,13 @@ with DAG(
         awslogs_fetch_interval=timedelta(seconds=1),
     )
     configure_dag_task >> build_digital_land_builder
+
+    trigger_configuration_dag = TriggerDagRunOperator(
+        task_id="trigger-configuration-dag",
+        trigger_dag_id="configuration",
+        wait_for_completion=False,
+    )
+    configure_dag_task >> trigger_configuration_dag
 
     invalidate_cloudfront_cache_task = PythonOperator(
         task_id="invalidate-cloudfront-cache",
