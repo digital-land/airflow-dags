@@ -12,6 +12,7 @@ import boto3
 from airflow import DAG
 from airflow.models.param import Param
 from airflow.operators.python import PythonOperator
+from airflow.providers.slack.notifications.slack import send_slack_notification
 from emr_dags_utils import get_secrets
 from emr_log_streaming import (
     EmrServerlessStartJobWithLogsOperator,
@@ -21,6 +22,16 @@ from emr_log_streaming import (
 from utils import PYSPARK_PYTHON_CONF, dag_default_args, get_config
 
 config = get_config()
+
+failure_callbacks = []
+if config["env"] == "production":
+    failure_callbacks.append(
+        send_slack_notification(
+            text="The DAG {{ dag.dag_id }} failed",
+            channel="#planning-data-alerts",
+            username="Airflow",
+        )
+    )
 
 with DAG(
     dag_id="configuration",
@@ -37,6 +48,7 @@ with DAG(
     },
     render_template_as_native_obj=True,
     is_paused_upon_creation=False,
+    on_failure_callback=failure_callbacks,
 ) as dag:
 
     ENV = config["env"]
@@ -66,8 +78,8 @@ with DAG(
         dag=dag,
     )
 
-    assemble_tasks_emr_task = EmrServerlessStartJobWithLogsOperator(
-        task_id="assemble-tasks",
+    assemble_config_emr_task = EmrServerlessStartJobWithLogsOperator(
+        task_id="assemble-config",
         application_id='{{ task_instance.xcom_pull(task_ids="get-tasks-emr-app-id", key="application_id") }}',
         execution_role_arn=EXECUTION_ROLE_ARN,
         job_driver={
@@ -85,7 +97,7 @@ with DAG(
         configuration_overrides=emr_monitoring_configuration(
             S3_LOG_URI, emr_log_group(ENV)
         ),
-        name="assemble-tasks-job",
+        name="assemble-config-job",
         wait_for_completion=True,
         aws_conn_id="aws_default",
         waiter_max_attempts=180,
@@ -93,4 +105,4 @@ with DAG(
         execution_timeout=timedelta(hours=3),
     )
 
-    get_tasks_app_id >> assemble_tasks_emr_task
+    get_tasks_app_id >> assemble_config_emr_task
