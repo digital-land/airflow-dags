@@ -41,13 +41,12 @@ def get_config(path=None):
     return config
 
 
-def load_config_dataset_environments(bucket_name):
+def load_config_datasets(bucket_name):
+    """Read config's pipeline/dataset-config.csv from the bucket, keyed by dataset."""
     s3 = boto3.client("s3")
     response = s3.get_object(Bucket=bucket_name, Key=CONFIG_DATASET_KEY)
     content = response["Body"].read().decode("utf-8")
-    return {
-        r["dataset"]: r["environment"] for r in csv.DictReader(content.splitlines())
-    }
+    return {r["dataset"]: r for r in csv.DictReader(content.splitlines())}
 
 
 def load_specification_datasets(bucket_name=None):
@@ -75,9 +74,18 @@ def load_specification_datasets(bucket_name=None):
     datasets = {row["dataset"]: row for row in csv.DictReader(content.splitlines())}
 
     if bucket_name:
-        environments = load_config_dataset_environments(bucket_name)
+        config_datasets = load_config_datasets(bucket_name)
         for name, row in datasets.items():
-            row["environment"] = environments.get(name, "")
+            config_row = config_datasets.get(name, {})
+            row["environment"] = config_row.get("environment", "")
+            # the other per-dataset settings in config, such as datasette
+            row.update(
+                {
+                    key: value
+                    for key, value in config_row.items()
+                    if key not in ("dataset", "environment")
+                }
+            )
 
     return datasets
 
@@ -117,6 +125,19 @@ def is_dataset_available(dataset, env):
         return env == "development"
 
     return False
+
+
+def is_published_to_datasette(dataset):
+    """
+    Given a dataset row, return True if a sqlite package should be built for Datasette.
+
+    Taken from the datasette column of config's dataset-config.csv: "false" means not
+    published, blank means published. Until config has the column, title-boundary is
+    the only dataset not published.
+    """
+    if "datasette" not in dataset:
+        return dataset.get("dataset") != "title-boundary"
+    return dataset["datasette"] != "false"
 
 
 def filter_collections_for_env(collections_dict, datasets_dict, env):
