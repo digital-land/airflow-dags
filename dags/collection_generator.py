@@ -32,6 +32,7 @@ from utils import (
     get_collections_dict,
     get_config,
     get_transform_batch_configs,
+    is_published_to_datasette,
     load_specification_datasets,
     push_log_variables,
     push_vpc_config,
@@ -79,7 +80,7 @@ Title-boundary is the exception: `trigger-title-boundary-monthly` triggers it on
 1. `{collection}-collect` (ECS, collection-task): fetches every endpoint and saves new resources and logs.
 2. `<dataset>-transform` (ECS, collection-task): transforms new resources, in parallel batches of `transform-batch-size`.
 3. `<dataset>-assemble-load-bake.assemble-emr-job` (EMR Serverless, pyspark-jobs): assembles the dataset and loads it into Postgres.
-4. `<dataset>-package` (ECS, collection-task): builds the dataset sqlite file for Datasette and runs its expectations. Not built for title-boundary.
+4. `<dataset>-package` (ECS, collection-task): builds the dataset sqlite file for Datasette and runs its expectations. Not built if config says `datasette` false.
 5. `<dataset>-tiles-builder` (ECS): rebuilds map tiles. Geography datasets only.
 
 **Parameters**
@@ -445,7 +446,7 @@ for collection, collection_datasets in filtered_collections.items():
             # end of task group
 
             # Now we need to create a data package task to create the sqlite file for datasette
-            if dataset not in ["title-boundary"]:
+            if is_published_to_datasette(datasets_dict[dataset]):
                 package_ecs_task = EcsRunTaskOperator(
                     task_id=f"{dataset}-package",
                     dag=dag,
