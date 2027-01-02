@@ -315,6 +315,17 @@ with DAG(
             key="collection-tables-entry-point-args", value=collection_tables_args
         )
 
+        # build entry point arguments for reporting-tables EMR job
+        reporting_tables_args = [
+            "--env",
+            config["env"],
+            "--parquet-datasets-path",
+            f"s3://{config['env']}-parquet-datasets",
+        ]
+        ti.xcom_push(
+            key="reporting-tables-entry-point-args", value=reporting_tables_args
+        )
+
         # push collection-task log variables
         push_log_variables(
             ti,
@@ -382,7 +393,7 @@ with DAG(
     trigger_configuration_dag = TriggerDagRunOperator(
         task_id="trigger-configuration-dag",
         trigger_dag_id="configuration",
-        wait_for_completion=False,
+        wait_for_completion=True,
     )
     configure_dag_task >> trigger_configuration_dag
 
@@ -510,6 +521,9 @@ with DAG(
     S3_COLLECTION_TABLES_ENTRY_POINT = (
         f"s3://{S3_BUCKET}/pkg/entry_script/run_collection_tables.py"
     )
+    S3_REPORTING_TABLES_ENTRY_POINT = (
+        f"s3://{S3_BUCKET}/pkg/entry_script/run_reporting_tables.py"
+    )
 
     def get_emr_application_id(**context):
         env = context["ti"].xcom_pull(task_ids="configure-dag", key="env")
@@ -545,6 +559,28 @@ with DAG(
             S3_LOG_URI, emr_log_group(ENV)
         ),
         name="build-collection-delta-tables-job",
+        wait_for_completion=True,
+        aws_conn_id="aws_default",
+        waiter_max_attempts=180,
+        waiter_delay=60,
+        execution_timeout=timedelta(hours=3),
+    )
+
+    reporting_tables_emr_task = EmrServerlessStartJobWithLogsOperator(
+        task_id="build-reporting-delta-tables",
+        application_id='{{ task_instance.xcom_pull(task_ids="get-emr-app-id", key="application_id") }}',
+        execution_role_arn=EXECUTION_ROLE_ARN,
+        job_driver={
+            "sparkSubmit": {
+                "entryPoint": S3_REPORTING_TABLES_ENTRY_POINT,
+                "entryPointArguments": '{{ task_instance.xcom_pull(task_ids="configure-dag", key="reporting-tables-entry-point-args") }}',
+                "sparkSubmitParameters": f"--py-files {S3_WHEEL_FILE} {PYSPARK_PYTHON_CONF}",
+            }
+        },
+        configuration_overrides=emr_monitoring_configuration(
+            S3_LOG_URI, emr_log_group(ENV)
+        ),
+        name="build-reporting-delta-tables-job",
         wait_for_completion=True,
         aws_conn_id="aws_default",
         waiter_max_attempts=180,
@@ -605,6 +641,9 @@ with DAG(
         execution_timeout=timedelta(minutes=30),
         dag=dag,
     )
+
+    get_emr_app_id >> reporting_tables_emr_task
+    trigger_configuration_dag >> reporting_tables_emr_task
 
     (
         configure_dag_task
